@@ -1,0 +1,32 @@
+{
+  "name": "bms-dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "uji-akses": "node scripts/uji-akses.mjs",
+    "cek-dist": "powershell -NoProfile -File scripts/Cek-Rahasia.ps1 -Target dist",
+    "deploy": "npm run build && npm run cek-dist && npx --yes wrangler@4.166.0 pages deploy dist --project-name elin-bms-dashboard --branch main --force"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "chart.js": "^4.6.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

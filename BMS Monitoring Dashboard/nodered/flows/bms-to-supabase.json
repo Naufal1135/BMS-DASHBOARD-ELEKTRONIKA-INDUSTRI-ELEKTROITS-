@@ -1,0 +1,184 @@
+[
+  {
+    "id": "bms-telemetry-v1",
+    "type": "tab",
+    "label": "BMS → Supabase",
+    "disabled": false,
+    "info": "Ingesti telemetri MQTT untuk battery_readings."
+  },
+  {
+    "id": "bms-mqtt-ca",
+    "type": "tls-config",
+    "name": "CA broker BMS",
+    "certType": "files",
+    "ca": "${BMS_MQTT_CA_PATH}",
+    "verifyservercert": true
+  },
+  {
+    "id": "bms-mqtt-broker",
+    "type": "mqtt-broker",
+    "name": "Mosquitto BMS TLS",
+    "broker": "${BMS_MQTT_HOST}",
+    "port": "${BMS_MQTT_PORT}",
+    "clientid": "node-red-bms-ingest",
+    "autoConnect": true,
+    "usetls": true,
+    "tls": "bms-mqtt-ca",
+    "protocolVersion": "5",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true
+  },
+  {
+    "id": "bms-mqtt-in",
+    "type": "mqtt in",
+    "z": "bms-telemetry-v1",
+    "name": "Telemetri v1",
+    "topic": "bms/v1/+/telemetry",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "bms-mqtt-broker",
+    "nl": false,
+    "rap": false,
+    "rh": 2,
+    "x": 140,
+    "y": 120,
+    "wires": [
+      [
+        "bms-validate"
+      ]
+    ]
+  },
+  {
+    "id": "bms-validate",
+    "type": "function",
+    "z": "bms-telemetry-v1",
+    "name": "Parse JSON dan validasi",
+    "func": "if (msg.retain) return null;\n\nconst topic = /^bms\\/v1\\/([a-z0-9][a-z0-9-]{0,62})\\/telemetry$/.exec(msg.topic);\nlet reading;\nconst reject = reason => {\n    const sampleId = reading?.sample_id;\n    const sample_id = typeof sampleId === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(sampleId) ? sampleId : undefined;\n    node.warn(JSON.stringify({ event: 'rejected', device_id: topic?.[1], sample_id, reason }));\n    return null;\n};\nif (!topic) return reject('topik tidak valid');\n\ntry {\n    reading = JSON.parse(msg.payload);\n} catch {\n    return reject('JSON tidak valid');\n}\nif (!reading || reading.schema_version !== 1) return reject('schema_version harus 1');\nif (reading.device_id !== topic[1]) return reject('device_id berbeda dari topik');\nif (typeof reading.sample_id !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(reading.sample_id)) {\n    return reject('sample_id tidak valid');\n}\n\nconst { measured_at, soc_pct, pack_voltage_v, pack_current_a, mos_temperature_c } = reading;\nconst measuredMs = Date.parse(measured_at);\nif (typeof measured_at !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$/.test(measured_at) ||\n    !Number.isFinite(measuredMs) || new Date(measuredMs).toISOString().slice(0, 19) !== measured_at.slice(0, 19) ||\n    measuredMs < Date.UTC(2025, 0, 1) || measuredMs > Date.now() + 60_000) {\n    return reject('measured_at tidak valid atau jam perangkat terlalu maju');\n}\nconst inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;\nif (!Number.isInteger(soc_pct) || !inRange(soc_pct, 0, 100)) return reject('SOC di luar rentang');\nif (!inRange(pack_voltage_v, 0, 150)) return reject('tegangan di luar rentang');\nif (!inRange(pack_current_a, -1000, 1000)) return reject('arus di luar rentang');\nif (!inRange(mos_temperature_c, -50, 150)) return reject('suhu MOS di luar rentang');\n\nreturn {\n    reading: { schema_version: 1, device_id: topic[1], sample_id: reading.sample_id,\n               measured_at, soc_pct, pack_voltage_v, pack_current_a, mos_temperature_c },\n    attempt: 1,\n};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 120,
+    "wires": [
+      [
+        "bms-prepare"
+      ]
+    ]
+  },
+  {
+    "id": "bms-prepare",
+    "type": "function",
+    "z": "bms-telemetry-v1",
+    "name": "Siapkan POST Supabase",
+    "func": "const url = (env.get('SUPABASE_URL') || '').replace(/\\/$/, '');\nconst key = env.get('SUPABASE_SECRET_KEY') || '';\nif (!/^https:\\/\\/[a-z0-9.-]+(?::\\d+)?$/i.test(url) || !key.startsWith('sb_secret_')) {\n    node.status({ fill: 'red', shape: 'ring', text: 'konfigurasi Supabase belum valid' });\n    node.warn('Isi SUPABASE_URL (HTTPS) dan SUPABASE_SECRET_KEY (sb_secret_...)');\n    return null;\n}\nnode.status({});\nmsg.url = url + '/rest/v1/battery_readings';\nmsg.headers = {\n    'Content-Type': 'application/json',\n    'apikey': key,\n    'Prefer': 'resolution=ignore-duplicates,return=minimal',\n};\nmsg.followRedirects = false;\nmsg.requestTimeout = 8000;\nmsg.payload = msg.reading;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 590,
+    "y": 120,
+    "wires": [
+      [
+        "bms-http"
+      ]
+    ]
+  },
+  {
+    "id": "bms-http",
+    "type": "http request",
+    "z": "bms-telemetry-v1",
+    "name": "Simpan telemetri HTTPS",
+    "method": "POST",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "senderr": true,
+    "persist": false,
+    "headers": [],
+    "x": 850,
+    "y": 120,
+    "wires": [
+      [
+        "bms-result"
+      ]
+    ]
+  },
+  {
+    "id": "bms-catch-http",
+    "type": "catch",
+    "z": "bms-telemetry-v1",
+    "name": "Kegagalan koneksi HTTPS",
+    "scope": [
+      "bms-http"
+    ],
+    "uncaught": false,
+    "x": 850,
+    "y": 180,
+    "wires": [
+      [
+        "bms-result"
+      ]
+    ]
+  },
+  {
+    "id": "bms-result",
+    "type": "function",
+    "z": "bms-telemetry-v1",
+    "name": "Periksa respons",
+    "func": "const status = Number(msg.statusCode);\nconst { device_id, sample_id } = msg.reading;\nconst detail = { device_id, sample_id, attempt: msg.attempt, status: status || 'network_error' };\nif (status >= 200 && status < 300) {\n    node.status({ fill: 'green', shape: 'dot', text: device_id + ' HTTP ' + status });\n    return [null, { payload: { event: 'accepted', ...detail } }];\n}\n\nconst retryable = !status || status === 408 || status === 429 || (status >= 500 && status < 600);\nif (retryable && msg.attempt < 4) {\n    const retryAfter = msg.headers?.['retry-after'];\n    const delayFromServer = /^\\d+$/.test(retryAfter || '')\n        ? Number(retryAfter) * 1000\n        : Date.parse(retryAfter) - Date.now();\n    const delay = Math.max(2000 * (2 ** (msg.attempt - 1)), delayFromServer || 0);\n    if (delay <= 60_000) {\n        node.warn(JSON.stringify({ event: 'retry', delay_ms: delay, ...detail }));\n        return [{ reading: msg.reading, attempt: msg.attempt + 1, delay }, null];\n    }\n}\nnode.status({ fill: 'red', shape: 'ring', text: device_id + ' ' + detail.status });\nnode.warn(JSON.stringify({ event: 'write_failed', ...detail }));\nreturn null;",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1090,
+    "y": 120,
+    "wires": [
+      [
+        "bms-retry"
+      ],
+      [
+        "bms-accepted"
+      ]
+    ]
+  },
+  {
+    "id": "bms-retry",
+    "type": "delay",
+    "z": "bms-telemetry-v1",
+    "name": "Tunggu sebelum retry",
+    "pauseType": "delayv",
+    "timeout": "2",
+    "timeoutUnits": "seconds",
+    "drop": false,
+    "x": 870,
+    "y": 260,
+    "wires": [
+      [
+        "bms-prepare"
+      ]
+    ]
+  },
+  {
+    "id": "bms-accepted",
+    "type": "debug",
+    "z": "bms-telemetry-v1",
+    "name": "Sampel diterima Supabase",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 1340,
+    "y": 160,
+    "wires": []
+  }
+]

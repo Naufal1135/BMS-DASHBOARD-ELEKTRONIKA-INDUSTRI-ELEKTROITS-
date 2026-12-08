@@ -1,0 +1,14 @@
+# Header HTTP untuk Cloudflare Pages (disalin Vite ke dist/_headers saat build).
+# Jangan memakai pola /* untuk Cache-Control: Pages menggabungkan nilai dari
+# semua aturan yang cocok, sehingga no-cache dan max-age bisa bercampur.
+
+# Halaman utama selalu divalidasi ulang agar pengguna langsung mendapat versi
+# terbaru setelah deploy ulang.
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+
+# Nama file di assets/ memuat hash isi (index-XXXX.js), jadi aman di-cache lama.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,0 +1,8 @@
+user bms-test
+topic write bms/v1/bms-test/telemetry
+
+user bms-01
+topic write bms/v1/bms-01/telemetry
+
+user node-red-bms
+topic read bms/v1/+/telemetry
